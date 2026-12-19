@@ -32,6 +32,10 @@
       <option value="1080x1920">Story / Reels 9:16 · 1080×1920</option>
       <option value="1080x566">Post landscape · 1080×566</option>
     </optgroup>
+    <optgroup label="Web">
+      <option value="800x450">Site BG / thumb 16:9 · 800×450</option>
+      <option value="1200x630">OG image (link preview) · 1200×630</option>
+    </optgroup>
     <optgroup label="360° · 10 photos 5:4">
       <option value="car:1350x1080">10 × 5:4 · 1350×1080 each</option>
       <option value="car:2025x1350">10 × 3:2 · 2025×1350 each</option>
@@ -63,6 +67,7 @@
   <select id="anim" aria-label="Animation">
     <option value="">Animation: free</option>
     <option value="dive">Animation: Dive (fast, woooow)</option>
+    <option value="divetunnel">Animation: Dive tunnel (empty middle)</option>
     <option value="divecalm">Animation: Dive calm</option>
     <option value="float">Animation: Float (smooth drift)</option>
     <option value="bloom">Animation: Gradient bloom</option>
@@ -75,6 +80,14 @@
   </select>
   <button id="recBtn">● Record</button>
   <button id="pngBtn">PNG snapshot</button>
+  <select id="openMode" aria-label="How a clicked film opens">
+    <option value="fit">Open: whole frame 16:9</option>
+    <option value="fill">Open: fill the post</option>
+  </select>
+  <select id="titles" aria-label="Film titles">
+    <option value="1">Titles: on</option>
+    <option value="0">Titles: off</option>
+  </select>
   <button id="editBtn" title="E">Arrange photos</button><button id="resetBtn" hidden>Reset layout</button>
   <button id="accBtn" title="A">Accent photos</button>
   <select id="rest" aria-label="Other photos" hidden>
@@ -103,7 +116,7 @@
    Data: films.csv (video;title;author;duration), clips in films/, posters in posters/<name>.jpg.
    URL options: ?wheel=ctrl (wheel zooms only with Ctrl/⌘, so the page can scroll), ?live=4.
 --------------------------------------------------------------------------------------------- */
-const Q=new URLSearchParams(location.search),WHEEL_CTRL=Q.get('wheel')==='ctrl',LIVE=Math.max(1,+(Q.get('live')||4));
+const Q=new URLSearchParams(location.search),WHEEL_CTRL=Q.get('wheel')==='ctrl',LIVE=Math.max(1,+(Q.get('live')||60));   // for editing: every film on screen plays
 const cv=document.getElementById('cv'),ctx=cv.getContext('2d'),info=document.getElementById('info');
 let BG='#E5E4DF';const REF_W=1440,REF_H=900,FRAMES_PER_SCREEN=15;
 const clamp=(v,a,b)=>v<a?a:v>b?b:v,lerp=(a,b,t)=>a+(b-a)*t,ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
@@ -180,6 +193,8 @@ let WARP=0;
    (its own if free, otherwise the one unseen the longest) and keeps it until it leaves; if every film is
    already showing, the frame simply stays empty. For the animation templates the whole loop is planned
    ahead (which frame shows which film at every moment), so the loop still repeats without a seam. */
+// Dive tunnel: how visible a frame is, given how close it comes to the open centre (0 = inside it)
+function tunMask(x,y,w,h){const nx=Math.max(x,Math.min(W/2,x+w)),ny=Math.max(y,Math.min(H/2,y+h)),d=Math.hypot((nx-W/2)/(W*.4),(ny-H/2)/(H*.32));return smooth(d,.92,1.15)}
 let LAPN=0,SCHED=null,schedAt=0,POOL=new Map(),lastUse=new Float64Array(0);
 const instKey=(s,ix,iy,lap)=>s.seed+':'+ix+':'+iy+':'+(LAPN>0?((lap%LAPN)+LAPN)%LAPN:lap);
 function assignFilms(items,now){
@@ -195,7 +210,7 @@ function assignFilms(items,now){
   for(const it of items){const e=POOL.get(it.key);it.fi=e?e.f:-1;it.in=e?clamp((now-e.t0)/350,0,1):0}}
 // leave the plan: what is on screen now stays as it is
 function toPool(now){POOL.clear();for(const d of drawn)if(d.fi>=0)POOL.set(d.key,{f:d.fi,seen:now,t0:now-1e4});SCHED=null}
-function setLapN(){LAPN=ANIM==='dive'?Math.max(1,Math.round(LOOP*1.9/DR)):ANIM==='divecalm'?1:0}
+function setLapN(){LAPN=ANIM==='dive'||ANIM==='divetunnel'?Math.max(1,Math.round(LOOP*1.9/DR)):ANIM==='divecalm'?1:0}
 // every frame visible with the camera at (x,y,z), same geometry as drawing (without the loupe)
 function forVisible(x0,y0,z0,u,cb){
   for(const s of slots){if(s.film<0)continue;const dd=depthOf(s)-z0-NEAR,r=(dd%DR+DR)%DR+NEAR,lap=Math.floor(dd/DR),k=u/r,fade=smooth(r,NEAR,NEAR+.18)*(1-smooth(r,FAR-.5,FAR));
@@ -204,7 +219,7 @@ function forVisible(x0,y0,z0,u,cb){
     const xs=[];if(CAR){const bx=((((s.x-x0)/P+.5)%1)+1)%1*W,ww=w*.8;xs.push([bx,0]);if(bx+ww>W)xs.push([bx-W,-1]);if(bx-ww<0)xs.push([bx+W,1])}
     else for(let ix=ix0;ix<=ix1;ix++)xs.push([(s.x+ix*P-x0)*k+W/2,ix]);
     for(const [cx,ix] of xs)for(let iy=iy0;iy<=iy1;iy++){const cy=(s.y+iy*P-y0)*k+H/2;
-      if(cx+w*.8<0||cx-w*.8>W||cy+h*.8<0||cy-h*.8>H)continue;cb(instKey(s,CAR?0:ix,iy,lap),s,w*h*fade)}}}
+      if(cx+w*.8<0||cx-w*.8>W||cy+h*.8<0||cy-h*.8>H)continue;if(ANIM==='divetunnel'&&tunMask(cx-w/2,cy-h/2,w,h)<.02)continue;cb(instKey(s,CAR?0:ix,iy,lap),s,w*h*fade)}}}
 function buildSchedule(){SCHED=null;if(!ANIM||!films.length)return;
   const now=performance.now(),T=LOOP,S=Math.max(48,Math.round(T*24)),u=unit(),t0=(now-animT0)/1000,p0=preset(t0);
   cam.z=czT;vel.x=vel.y=0;
@@ -265,8 +280,8 @@ function bake(f,kind){const i=films.indexOf(f),h1=hash(i,kind*7+1),h2=hash(i,kin
 
 /* ---------- live clips ---------- */
 function setLive(f,on){if(!f.clip||f.live===on)return;f.live=on;
-  if(on){const v=f.video||(f.video=Object.assign(document.createElement('video'),{muted:true,loop:true,playsInline:true,preload:'auto'}));v.setAttribute('playsinline','');v.src=f.clip;v.play().catch(()=>{})}
-  else if(f.video){f.video.pause();f.video.removeAttribute('src');f.video.load()}}
+  if(on){const v=f.video||(f.video=Object.assign(document.createElement('video'),{muted:true,loop:true,playsInline:true,preload:'auto'}));v.setAttribute('playsinline','');if(!v.src)v.src=f.clip;v.play().catch(()=>{})}
+  else if(f.video)f.video.pause()}
 const playing=f=>f.live&&f.video&&f.video.readyState>=2;
 
 
@@ -279,13 +294,14 @@ const playing=f=>f.live&&f.video&&f.video.readyState>=2;
    shader look (thin rainbow edge first, then the full blob). */
 let slots=[],P=4000,MAXW=800;
 const NEAR=.32,FAR=3.4,DR=FAR-NEAR;
-const isDive=()=>ANIM==='dive'||ANIM==='divecalm',depthOf=s=>isDive()?s.du:s.d;
+const isDive=()=>ANIM==='dive'||ANIM==='divetunnel'||ANIM==='divecalm',depthOf=s=>isDive()?s.du:s.d;
 function evenDepths(){const o=[...slots].sort((a,b)=>a.d-b.d);o.forEach((s,i)=>s.du=NEAR+(i+.5)/o.length*DR)}
 let ANIM='',LOOP=12,animT0=0,animPrev=null,BLOOM=0,TIDE=0;
 function preset(t){const T=LOOP,a=2*Math.PI*t/T,R=W/unit();   // R: one view width in world units
   switch(ANIM){
     // always flying forward: exactly one depth period per loop, with a slow sway
     // fast: a whole number of depth periods per loop (about 0.9 focus distances a second), so it still loops
+    case 'divetunnel':
     case 'dive':{const n=Math.max(1,Math.round(T*1.9/DR)),A=.65,m=2,sp=1+A*Math.cos(m*a);
       return{x:R*.05*Math.sin(a),y:R*.035*Math.sin(2*a),z:n*DR*(t/T+A*Math.sin(m*a)/(2*Math.PI*m)),b:0,warp:smooth(sp,.75,1.6)}}
     case 'divecalm':return{x:R*.06*Math.sin(a),y:R*.04*Math.sin(2*a),z:DR*t/T,b:0};
@@ -363,6 +379,7 @@ function frame(now){
       if(cx+w*.8<0||cx-w*.8>W||cy+h*.8<0||cy-h*.8>H)continue;
       let dfi=df;if(TIDE>=0){const ph=(((cx/W)*.75+(cy/H)*.15-TIDE)%1+1)%1;dfi=Math.max(df,Math.pow(Math.max(0,Math.cos(ph*2*Math.PI)),4))}
       items.push({key:instKey(s,CAR?0:ix,iy,lap),f,cx,cy,w,h,r,m,df:dfi,fade,s,k,kx:CAR?W/P:k})}}
+  if(ANIM==='divetunnel')for(let i=items.length-1;i>=0;i--){const it=items[i];if(tunMask(it.cx-it.w/2,it.cy-it.h/2,it.w,it.h)<.02)items.splice(i,1)}
   if(ANIM&&SCHED&&camTouch>schedAt)toPool(now);
   if(ANIM&&!SCHED&&!SNAP&&films.length&&!dragging&&!pinch&&!edrag&&now-camTouch>700)buildSchedule();
   if(!ANIM&&SCHED)toPool(now);
@@ -375,7 +392,8 @@ function frame(now){
   drawn=[];const big=[];
   for(const it of items){if(it.fi<0||(open&&open.key===it.key))continue;const f=it.f=films[it.fi],{cx,cy,w,h,df}=it,x=cx-w/2,y=cy-h/2;
     // far frames sink into the background a little (atmosphere)
-    const fog=smooth(it.r,1.7,FAR)*.4,a=it.fade*it.in;
+    const tun=ANIM==='divetunnel'?tunMask(x,y,w,h):1;
+    const fog=smooth(it.r,1.7,FAR)*.4,a=it.fade*it.in*tun;if(a<.003)continue;
     const aSharp=1-smooth(df,.12,.4),aLight=smooth(df,.08,.3)*(1-smooth(df,.55,.85)),aHeavy=smooth(df,.5,.85);
     // a frame that just got another film (to keep twins apart) dissolves into it instead of jumping
     const xf=it.s.xf&&now-it.s.xf.t0<XF?it.s.xf:null,xt=xf?ease(clamp((now-xf.t0)/XF,0,1)):1;
@@ -386,19 +404,24 @@ function frame(now){
     if(xf){paint(films[xf.from],a);paint(f,a*xt)}else paint(f,a);
     if(fog>.01){ctx.globalAlpha=fog*a;ctx.fillStyle=BG;ctx.fillRect(x,y,w,h)}
     ctx.globalAlpha=1;
-    drawn.push({key:it.key,fi:it.fi,x,y,w,h,f,s:it.s,k:it.k,kx:it.kx});if(df<.2&&w>230)big.push({f,area:w*h})}
+    drawn.push({key:it.key,fi:it.fi,x,y,w,h,f,s:it.s,k:it.k,kx:it.kx});if(x+w>0&&x<W&&y+h>0&&y<H)big.push({f,area:w*h})}
   if(!grain)makeGrain();ctx.save();ctx.globalCompositeOperation='multiply';ctx.globalAlpha=.11;const pat=ctx.createPattern(grain,'repeat');
   const gk=Math.max(1,cv.width/1500)/DPR;pat.setTransform(new DOMMatrix().translate((now*.31)%180,(now*.17)%180).scale(gk));ctx.fillStyle=pat;ctx.fillRect(0,0,W,H);ctx.restore();
   if(WARP>.01&&WARPFX&&!CAR){try{const o=WARPFX(cv,WARP);ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.drawImage(o,0,0);ctx.restore()}catch(e){}}
 
   // opened film: grows to the whole screen, title / author / duration at the bottom
   if(open){const o=open,t=ease(clamp((now-o.t0)/520,0,1)),p=o.closing?1-t:t;
-    ctx.fillStyle='#0b0b0a';ctx.globalAlpha=p;ctx.fillRect(0,0,W,H);ctx.globalAlpha=1;
-    const src=playing(o.f)?o.f.video:o.f.poster,iw=src.videoWidth||src.naturalWidth||src.width,ih=src.videoHeight||src.naturalHeight||src.height,ar=iw&&ih?iw/ih:16/9;
-    const s=Math.min(W/ar,H),tw=s*ar,th=s,tx=(W-tw)/2,ty=(H-th)/2;
-    drawCover(ctx,src,lerp(o.from.x,tx,p),lerp(o.from.y,ty,p),lerp(o.from.w,tw,p),lerp(o.from.h,th,p));
-    if(p>.98){const gr=ctx.createLinearGradient(0,H*.68,0,H);gr.addColorStop(0,'rgba(0,0,0,0)');gr.addColorStop(1,'rgba(0,0,0,.55)');ctx.fillStyle=gr;ctx.fillRect(0,H*.68,W,H*.32)}
-    const ta=o.closing?0:clamp((now-o.t0-420)/350,0,1);if(ta>0&&(o.f.title||o.f.author||o.f.duration)){const fs=Math.max(14,Math.min(W,H)*.045),pad=Math.min(W,H)*.05,sub=[o.f.author,o.f.duration].filter(Boolean).join(' · ');
+    ctx.fillStyle='#0b0b0a';ctx.globalAlpha=o.prev&&!o.closing?1:p;ctx.fillRect(0,0,W,H);ctx.globalAlpha=1;
+    // target: the whole 16:9 frame, or the film filling the post (cropped like a cover)
+    const tgt=f=>{const src=playing(f)?f.video:f.poster;if(OPENFILL)return{src,x:0,y:0,w:W,h:H};
+      const iw=src.videoWidth||src.naturalWidth||src.width,ih=src.videoHeight||src.naturalHeight||src.height,ar=iw&&ih?iw/ih:16/9,s=Math.min(W/ar,H);return{src,x:(W-s*ar)/2,y:(H-s)/2,w:s*ar,h:s}};
+    const T=tgt(o.f);
+    // after the arrows: a straight cut to the next film, which comes in over-exposed (a white flash) and settles
+    if(o.flash!=null&&!o.closing){drawCover(ctx,T.src,T.x,T.y,T.w,T.h);const fl=1-clamp((now-o.flash)/260,0,1);
+      if(fl>0){ctx.save();ctx.globalAlpha=.88*fl*fl;ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);ctx.restore()}}
+    else drawCover(ctx,T.src,lerp(o.from.x,T.x,p),lerp(o.from.y,T.y,p),lerp(o.from.w,T.w,p),lerp(o.from.h,T.h,p));
+    if(p>.98&&SHOWTITLES){const gr=ctx.createLinearGradient(0,H*.68,0,H);gr.addColorStop(0,'rgba(0,0,0,0)');gr.addColorStop(1,'rgba(0,0,0,.55)');ctx.fillStyle=gr;ctx.fillRect(0,H*.68,W,H*.32)}
+    const ta=o.closing?0:clamp((now-o.t0-420)/350,0,1);if(ta>0&&SHOWTITLES&&(o.f.title||o.f.author||o.f.duration)){const fs=Math.max(14,Math.min(W,H)*.045),pad=Math.min(W,H)*.05,sub=[o.f.author,o.f.duration].filter(Boolean).join(' · ');
       ctx.save();ctx.globalAlpha=ta;ctx.fillStyle='#fff';ctx.shadowColor='rgba(0,0,0,.5)';ctx.shadowBlur=fs*.8;ctx.textBaseline='alphabetic';
       ctx.font=`500 ${fs.toFixed(1)}px "Helvetica Neue",Helvetica,Arial,sans-serif`;ctx.fillText(o.f.title,pad,H-pad-(sub?fs*.95:0));
       if(sub){ctx.globalAlpha=ta*.82;ctx.font=`400 ${(fs*.5).toFixed(1)}px "Helvetica Neue",Helvetica,Arial,sans-serif`;ctx.fillText(sub,pad,H-pad)}ctx.restore()}
@@ -466,6 +489,13 @@ const X=e=>e.clientX-cv.getBoundingClientRect().left,Y=e=>e.clientY-cv.getBoundi
 let dragging=false,ptrs=new Map(),drag=null,pinch=null,moved=0,velS=[];
 const hit=(sx,sy)=>{for(let i=drawn.length-1;i>=0;i--){const d=drawn[i];if(sx>=d.x&&sx<=d.x+d.w&&sy>=d.y&&sy<=d.y+d.h)return d}return null};
 const closeOpen=()=>{if(open&&!open.closing){open.closing=true;open.t0=performance.now()}};
+// next / previous film while one is open (arrow keys, or a click on the left / right side)
+function flip(dir){if(!open||open.closing||films.length<2)return;const i=films.indexOf(open.f),n=films.length,f=films[((i+dir)%n+n)%n];
+  const d=drawn.find(q=>q.f===f);   // closing later shrinks it back into its own frame if it is on screen
+  open={key:d?d.key:'flip:'+films.indexOf(f),f,from:d?{x:d.x,y:d.y,w:d.w,h:d.h}:{x:W/2-W*.05,y:H/2-H*.03,w:W*.1,h:W*.1*9/16},t0:open.t0,flash:performance.now()}}
+let OPENFILL=false,SHOWTITLES=true;
+document.getElementById('titles').addEventListener('change',e=>{SHOWTITLES=e.target.value==='1'});
+document.getElementById('openMode').addEventListener('change',e=>{OPENFILL=e.target.value==='fill'});
 let EDIT=false,edrag=null;
 /* ---------- accent: pick the photos a post is about ----------
    In accent mode a click marks a film (and a second click unmarks it). Marked films are always sharp and
@@ -488,7 +518,7 @@ cv.addEventListener('pointermove',e=>{lastInteract=performance.now();mouse.x=X(e
     if(moved>4){dragging=true;cv.classList.add('drag');cam.x=drag.cx-dx/unit();cam.y=drag.cy-dy/unit();velS.push({t:performance.now(),x:cam.x,y:cam.y});if(velS.length>6)velS.shift()}}});
 cv.addEventListener('pointerup',e=>{ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;
   if(drag&&moved<6&&ACCM&&!open){const d=hit(X(e),Y(e));if(d&&d.fi>=0){ACC.has(d.fi)?ACC.delete(d.fi):ACC.add(d.fi);saveAcc()}}
-  else if(drag&&moved<6){if(open)closeOpen();else{const d=hit(X(e),Y(e));if(d){open={key:d.key,f:d.f,from:{x:d.x,y:d.y,w:d.w,h:d.h},t0:performance.now()};hoverKey=null}}}
+  else if(drag&&moved<6){if(open){const xx=X(e);if(films.length>1&&xx<W*.22)flip(-1);else if(films.length>1&&xx>W*.78)flip(1);else closeOpen()}else{const d=hit(X(e),Y(e));if(d){open={key:d.key,f:d.f,from:{x:d.x,y:d.y,w:d.w,h:d.h},t0:performance.now()};hoverKey=null}}}
   else if(dragging&&velS.length>1){const a=velS[0],b=velS[velS.length-1],t=(b.t-a.t)/1000;if(t>0&&performance.now()-b.t<80){vel.x=(b.x-a.x)/t;vel.y=(b.y-a.y)/t}}
   drag=null;dragging=false;cv.classList.remove('drag');lastInteract=performance.now()});
 cv.addEventListener('pointercancel',e=>{ptrs.delete(e.pointerId);drag=null;pinch=null;dragging=false});
@@ -500,7 +530,7 @@ const animSel=document.getElementById('anim'),loopSel=document.getElementById('l
 const startAnim=()=>{animT0=performance.now();animPrev=null;BLOOM=0};
 const recLabel=()=>{if(!rec)recBtn.textContent=ANIM?`● Record loop (${LOOP} s)`:'● Record'};
 animSel.addEventListener('change',()=>{const was=ANIM;toPool(performance.now());ANIM=animSel.value;setLapN();startAnim();vel.x=vel.y=0;camTouch=0;
-  if(was==='dive'||was==='divecalm'||isDive()){evenDepths();cam.z=czT=Math.round(cam.z/DR)*DR}else czT=cam.z;
+  if(was==='dive'||was==='divetunnel'||was==='divecalm'||isDive()){evenDepths();cam.z=czT=Math.round(cam.z/DR)*DR}else czT=cam.z;
   if(ANIM)for(const f of films){want(f,1);want(f,2)}   // the gradient looks are ready before they are needed
   recLabel()});
 loopSel.addEventListener('change',()=>{LOOP=+loopSel.value;toPool(performance.now());setLapN();startAnim();camTouch=0;recLabel()});
@@ -569,7 +599,7 @@ addEventListener('keydown',e=>{if(e.target.matches('select,input'))return;if(e.k
 cv.addEventListener('wheel',e=>{if(WHEEL_CTRL&&!e.ctrlKey&&!e.metaKey)return;e.preventDefault();camTouch=performance.now();lastInteract=performance.now();if(open){if(e.deltaY>0)closeOpen();return}
   if(e.ctrlKey||Math.abs(e.deltaY)>=Math.abs(e.deltaX))dolly(-e.deltaY*(e.ctrlKey?.006:.0011),X(e),Y(e));
   else{cam.x+=e.deltaX/unit();vel.x=vel.y=0}},{passive:false});
-addEventListener('keydown',e=>{if(e.key==='Escape')closeOpen()});
+addEventListener('keydown',e=>{if(e.key==='Escape')closeOpen();if(open&&!e.target.matches('select,input')){if(e.key==='ArrowRight'){e.preventDefault();flip(1)}if(e.key==='ArrowLeft'){e.preventDefault();flip(-1)}}});
 
 resize();loadFilms().then(()=>{startCam();requestAnimationFrame(frame)});
 })();
