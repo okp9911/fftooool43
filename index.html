@@ -63,6 +63,7 @@
   <select id="bg" aria-label="Background">
     <option value="#E5E4DF">Background: warm grey</option>
     <option value="#FFFFFF">Background: white</option>
+    <option value="transparent">Background: transparent (PNG)</option>
   </select>
   <select id="anim" aria-label="Animation">
     <option value="">Animation: free</option>
@@ -118,7 +119,8 @@
 --------------------------------------------------------------------------------------------- */
 const Q=new URLSearchParams(location.search),WHEEL_CTRL=Q.get('wheel')==='ctrl',LIVE=Math.max(1,+(Q.get('live')||60));   // for editing: every film on screen plays
 const cv=document.getElementById('cv'),ctx=cv.getContext('2d'),info=document.getElementById('info');
-let BG='#E5E4DF';const REF_W=1440,REF_H=900,FRAMES_PER_SCREEN=15;
+let BG='#E5E4DF';const TR=()=>BG==='transparent';   // transparent: frames, looks and grain only, nothing behind them (for PNG export)
+const REF_W=1440,REF_H=900,FRAMES_PER_SCREEN=15;
 const clamp=(v,a,b)=>v<a?a:v>b?b:v,lerp=(a,b,t)=>a+(b-a)*t,ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
 function rng(seed){let s=seed>>>0||1;return()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
 const hash=(a,b)=>{let h=Math.imul(a*374761393+b*668265263,1274126177);h^=h>>>13;h=Math.imul(h,1103515245);return((h^h>>>16)>>>0)/4294967296};
@@ -166,14 +168,15 @@ let LENS=null;try{LENS=makeLens()}catch(e){LENS=null}
 /* ---------- warp: light-speed look over the whole picture while diving ----------
    Radial zoom streaks from the centre with the colours split apart (red pushed out, blue pulled in),
    strongest at the edges, the centre stays readable. */
-function makeWarp(){
-  const c=document.createElement('canvas'),gl=c.getContext('webgl',{premultipliedAlpha:false,preserveDrawingBuffer:true,alpha:false});if(!gl)return null;
+function makeWarp(transp){
+  const c=document.createElement('canvas'),gl=c.getContext('webgl',transp?{premultipliedAlpha:true,preserveDrawingBuffer:true,alpha:true}:{premultipliedAlpha:false,preserveDrawingBuffer:true,alpha:false});if(!gl)return null;
+  if(transp)gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
   const vs='attribute vec2 p;varying vec2 uv;void main(){uv=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
   const fs=`precision highp float;varying vec2 uv;uniform sampler2D tex;uniform float amt;uniform vec2 asp;
-  void main(){vec2 t=vec2(uv.x,1.-uv.y),d=t-.5;float rr=clamp(length(d*asp)/length(.5*asp),0.,1.);vec3 acc=vec3(0.);float ws=0.;
-    for(int i=0;i<28;i++){float f=float(i)/27.,w=1.-f*.6,s=1.-amt*f*.22*rr;
-      acc.r+=texture2D(tex,.5+d*s*(1.+amt*.035*rr)).r*w;acc.g+=texture2D(tex,.5+d*s).g*w;acc.b+=texture2D(tex,.5+d*s*(1.-amt*.035*rr)).b*w;ws+=w;}
-    vec3 o=texture2D(tex,t).rgb,b=acc/ws;gl_FragColor=vec4(mix(o,b,smoothstep(.05,.75,rr)*clamp(amt*1.4,0.,1.)),1.);}`;
+  void main(){vec2 t=vec2(uv.x,1.-uv.y),d=t-.5;float rr=clamp(length(d*asp)/length(.5*asp),0.,1.);vec4 acc=vec4(0.);float ws=0.;
+    for(int i=0;i<28;i++){float f=float(i)/27.,w=1.-f*.6,s=1.-amt*f*.22*rr;vec4 g=texture2D(tex,.5+d*s);
+      acc.r+=texture2D(tex,.5+d*s*(1.+amt*.035*rr)).r*w;acc.g+=g.g*w;acc.b+=texture2D(tex,.5+d*s*(1.-amt*.035*rr)).b*w;acc.a+=g.a*w;ws+=w;}
+    vec4 o=texture2D(tex,t),b=acc/ws;vec4 m=mix(o,b,smoothstep(.05,.75,rr)*clamp(amt*1.4,0.,1.));gl_FragColor=TRANSP?m:vec4(m.rgb,1.);}`.replace('TRANSP',transp?'true':'false');
   const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(o));return o};
   const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);gl.useProgram(pr);
   const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]),gl.STATIC_DRAW);
@@ -184,7 +187,7 @@ function makeWarp(){
   const uA=gl.getUniformLocation(pr,'amt'),uS=gl.getUniformLocation(pr,'asp');
   return(src,amt)=>{const w=src.width,h=src.height;if(c.width!==w||c.height!==h){c.width=w;c.height=h}gl.viewport(0,0,w,h);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);gl.uniform1f(uA,amt);gl.uniform2f(uS,w/Math.max(w,h),h/Math.max(w,h));gl.drawArrays(gl.TRIANGLES,0,6);return c}}
-let WARPFX=null;try{WARPFX=makeWarp()}catch(e){WARPFX=null}
+let WARPFX=null,WARPFX_T=null;try{WARPFX=makeWarp()}catch(e){WARPFX=null}try{WARPFX_T=makeWarp(true)}catch(e){WARPFX_T=null}
 
 let WARP=0;
 
@@ -343,8 +346,10 @@ function drawCover(g,img,x,y,w,h){const iw=img.videoWidth||img.naturalWidth||img
 function drawContain(g,img,x,y,w,h){const iw=img.videoWidth||img.naturalWidth||img.width,ih=img.videoHeight||img.naturalHeight||img.height;if(!iw||!ih)return;
   const s=Math.min(w/iw,h/ih),dw=iw*s,dh=ih*s;g.drawImage(img,x+(w-dw)/2,y+(h-dh)/2,dw,dh);return[x+(w-dw)/2,y+(h-dh)/2,dw,dh]}
 let grain=null;
+let grainT=null;
 function makeGrain(){grain=document.createElement('canvas');grain.width=grain.height=180;const g=grain.getContext('2d'),d=g.createImageData(180,180);
-  for(let i=0;i<d.data.length;i+=4){const v=200+Math.random()*55;d.data[i]=d.data[i+1]=d.data[i+2]=v;d.data[i+3]=255}g.putImageData(d,0,0)}
+  grainT=document.createElement('canvas');grainT.width=grainT.height=180;const gt=grainT.getContext('2d'),dt=gt.createImageData(180,180);
+  for(let i=0;i<d.data.length;i+=4){const v=200+Math.random()*55;d.data[i]=d.data[i+1]=d.data[i+2]=v;d.data[i+3]=255;dt.data[i+3]=255-v}g.putImageData(d,0,0);gt.putImageData(dt,0,0)}
 const smooth=(x,a,b)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
 // how far out of focus a frame at distance r is: 0 sharp … 1 full blob
 const defocus=r=>Math.max(1-smooth(r,.4,.66),smooth(r,2.1,3.2));
@@ -363,7 +368,7 @@ function frame(now){
   lens.a+=((mouse.in&&!dragging&&!open&&!EDIT&&!ACCM?1:0)-lens.a)*(1-Math.exp(-dt*8));
   {const t0=performance.now();while(bakeQ.length&&(performance.now()-t0<6||SNAP)){const [f,k]=bakeQ.shift();bake(f,k);if(!SNAP)break}}
 
-  ctx.setTransform(DPR,0,0,DPR,-OFFX*DPR,0);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality=SNAP?'high':'medium';ctx.fillStyle=BG;ctx.fillRect(0,0,W,H);
+  ctx.setTransform(DPR,0,0,DPR,-OFFX*DPR,0);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality=SNAP?'high':'medium';if(TR()){ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.height);ctx.restore()}else{ctx.fillStyle=BG;ctx.fillRect(0,0,W,H)}
   const L=Math.min(W,H)*.3,K=2.1,items=[];
   for(const s of slots){if(s.film<0)continue;const f=null,lap=Math.floor((depthOf(s)-cam.z-NEAR)/DR);
     const r=((depthOf(s)-cam.z-NEAR)%DR+DR)%DR+NEAR,k=u/r,fade=smooth(r,NEAR,NEAR+.18)*(1-smooth(r,FAR-.5,FAR));let df=defocus(r);
@@ -402,12 +407,12 @@ function frame(now){
     if(aLight>.01){const b=want(f,1);if(b){ctx.globalAlpha=a*aLight*clamp((now-b.t)/500,0,1);const pw=w*(1+2*b.padX),ph=h*(1+2*b.padY);ctx.drawImage(b.c,cx-pw/2,cy-ph/2,pw,ph)}}
     if(aHeavy>.01){const b=want(f,2);if(b){ctx.globalAlpha=a*aHeavy*clamp((now-b.t)/500,0,1);const pw=w*(1+2*b.padX),ph=h*(1+2*b.padY);ctx.drawImage(b.c,cx-pw/2,cy-ph/2,pw,ph)}}};
     if(xf){paint(films[xf.from],a);paint(f,a*xt)}else paint(f,a);
-    if(fog>.01){ctx.globalAlpha=fog*a;ctx.fillStyle=BG;ctx.fillRect(x,y,w,h)}
+    if(fog>.01){ctx.globalAlpha=fog*a;if(TR()){ctx.globalCompositeOperation='destination-out';ctx.fillStyle='#000';ctx.fillRect(x,y,w,h);ctx.globalCompositeOperation='source-over'}else{ctx.fillStyle=BG;ctx.fillRect(x,y,w,h)}}
     ctx.globalAlpha=1;
     drawn.push({key:it.key,fi:it.fi,x,y,w,h,f,s:it.s,k:it.k,kx:it.kx});if(x+w>0&&x<W&&y+h>0&&y<H)big.push({f,area:w*h})}
-  if(!grain)makeGrain();ctx.save();ctx.globalCompositeOperation='multiply';ctx.globalAlpha=.11;const pat=ctx.createPattern(grain,'repeat');
+  if(!grain)makeGrain();ctx.save();ctx.globalCompositeOperation=TR()?'source-atop':'multiply';ctx.globalAlpha=.11;const pat=ctx.createPattern(TR()?grainT:grain,'repeat');
   const gk=Math.max(1,cv.width/1500)/DPR;pat.setTransform(new DOMMatrix().translate((now*.31)%180,(now*.17)%180).scale(gk));ctx.fillStyle=pat;ctx.fillRect(0,0,W,H);ctx.restore();
-  if(WARP>.01&&WARPFX&&!CAR){try{const o=WARPFX(cv,WARP);ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.drawImage(o,0,0);ctx.restore()}catch(e){}}
+  if(WARP>.01&&WARPFX&&!CAR){try{const tr=TR()&&WARPFX_T,o=(tr?WARPFX_T:WARPFX)(cv,WARP);ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;if(tr)ctx.globalCompositeOperation='copy';ctx.drawImage(o,0,0);ctx.restore()}catch(e){}}
 
   // opened film: grows to the whole screen, title / author / duration at the bottom
   if(open){const o=open,t=ease(clamp((now-o.t0)/520,0,1)),p=o.closing?1-t:t;
@@ -525,7 +530,8 @@ cv.addEventListener('pointercancel',e=>{ptrs.delete(e.pointerId);drag=null;pinch
 cv.addEventListener('pointerleave',()=>{mouse.in=false;hoverKey=null});
 /* ---------- format, recording and snapshots ---------- */
 const bgSel=document.getElementById('bg');try{const v=localStorage.getItem('famufest-bg');if(v&&[...bgSel.options].some(o=>o.value===v)){bgSel.value=v;BG=v}}catch(e){}
-bgSel.addEventListener('change',()=>{BG=bgSel.value;try{localStorage.setItem('famufest-bg',BG)}catch(e){}});
+const showChecker=()=>{cv.style.background=TR()?'repeating-conic-gradient(#cfcfcb 0% 25%,#f4f4f1 0% 50%) 0 0/24px 24px':''};showChecker();
+bgSel.addEventListener('change',()=>{BG=bgSel.value;showChecker();if(TR())msg('Transparent: PNG snapshots keep it; video cannot be transparent');try{localStorage.setItem('famufest-bg',BG)}catch(e){}});
 const animSel=document.getElementById('anim'),loopSel=document.getElementById('loop');
 const startAnim=()=>{animT0=performance.now();animPrev=null;BLOOM=0};
 const recLabel=()=>{if(!rec)recBtn.textContent=ANIM?`● Record loop (${LOOP} s)`:'● Record'};
